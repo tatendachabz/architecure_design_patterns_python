@@ -26,16 +26,23 @@ class MacrosAdapter:
     def activity_name(lifestyle: ActivityLevel) -> str:
         return ACTIVITY_FOR_API[lifestyle]
 
-    def get_targets(self, user: UserRecord, lifestyle: ActivityLevel) -> dict[str, Any]:
+    def get_targets(
+        self, user: UserRecord, lifestyle: ActivityLevel
+    ) -> dict[str, Any]:
         query_model = create_macros_query(user, self.activity_name(lifestyle))
         query = urllib.parse.urlencode(asdict(query_model))
         url = f"{self.endpoint}?{query}"
-        outgoing = urllib.request.Request(url, headers={"User-Agent": self.user_agent})
+        outgoing = urllib.request.Request(
+            url, headers={"User-Agent": self.user_agent}
+        )
+
         try:
             with urllib.request.urlopen(outgoing, timeout=10) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except Exception as exc:
             raise MacrosApiError("could not load daily targets") from exc
-        if not isinstance(payload, dict) or not {"bmr", "tdee", "daily_targets"}.issubset(payload):
+
+        required = {"bmr", "tdee", "daily_targets"}
+        if not isinstance(payload, dict) or not required.issubset(payload):
             raise MacrosApiError("macros service returned an invalid response")
         return payload
