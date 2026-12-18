@@ -11,7 +11,7 @@ from factories.records import (
     create_activity_records, create_activity_request, create_activity_response,
     create_calories_log, create_error, create_log_records, create_log_request,
     create_log_response, create_log_row, create_notice_records,
-    create_period_request, create_request_stats_response, create_targets_response,
+    create_period_request, create_request_stats_response,
     create_user_profile_response, create_user_request,
     create_weekly_goal_reached, records_to_dict,
 )
