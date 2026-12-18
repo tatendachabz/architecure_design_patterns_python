@@ -18,11 +18,13 @@ Together, this is a small activity log that connects what you did with what you 
 
 ## Current architecture
 
-This is the as-is picture. Update it when a refactor moves a responsibility out of `app.py`.
+The diagram shows the Factory Method products and creators, the calories-response Builder, and the request-statistics Singleton and Decorator retained from Class 2.
 
 ```mermaid
 graph TB
     client[HTTP client]
+    decorator[decorators/request_log.py]
+    singleton[singleton/requests.py - Requests]
 
     subgraph Handlers
         getAct[GET activities]
@@ -36,34 +38,40 @@ graph TB
         targets[GET targets]
     end
 
-    client --> Handlers
-    getAct ~~~ postAct
-    postAct ~~~ postLog
-    postLog ~~~ undo
-    undo ~~~ getNotes
-    getNotes ~~~ getCal
-    getCal ~~~ postUser
-    postUser ~~~ stats
-    stats ~~~ targets
+    subgraph Construction
+        factories[factories/records.py]
+        builder[builders/calories_response.py]
+        models[models/data.py]
+        enums[models/enums.py]
+        constants[models/const.py]
+    end
 
+    client --> Handlers
+    client --> decorator
+    decorator --> singleton
+    stats --> singleton
+    Handlers --> factories
+    factories --> models
+    models --> enums
+    getCal --> builder
+    builder --> models
+    targets --> factories
+    targets --> constants
     getAct -->|reads| a1[activities.json]
     postAct -->|writes| a2[activities.json]
     postLog -->|reads| a3[activities.json]
     postLog -->|writes| logs1[logs.json]
     postLog -->|writes| notes1[notices.json]
-    undo -->|writes| logs2[logs.json]
+    undo -->|reads and writes| logs2[logs.json]
     getNotes -->|reads| notes2[notices.json]
     getCal -->|reads| logs3[logs.json]
     getCal -->|reads| a4[activities.json]
     postUser -->|writes| user1[user.json]
-    stats -->|reads| requests[REQUESTS]
     targets -->|reads| user2[user.json]
     targets -->|reads| logs4[logs.json]
     targets -->|reads| a5[activities.json]
-    targets --> bands[LIFESTYLE_ACTIVITY]
-    bands --> names[ACTIVITY_FOR_API]
-    names -->|calls| macros[Macros API]
-    Handlers -->|each call updates| requests
+    constants -->|LIFESTYLE_ACTIVITY and ACTIVITY_FOR_API| macros[Macros API]
+    Handlers -->|request statistics| singleton
 ```
 
 ## What it does
@@ -72,7 +80,7 @@ Ten activities in `data/activities.json` each have calories burned per 60 minute
 
 `data/user.json` holds one profile: age, gender, weight, height, and a goal of `lose`, `maintain`, or `gain`. Saving again replaces that profile.
 
-`GET /targets` sums the calories burned in the requested period and scales that total to a week (a day is multiplied by 7, a month by 7/30). It compares the weekly total with `LIFESTYLE_ACTIVITY` in `app.py` and picks the highest lifestyle whose minimum the user has reached. That level is sent to the public macros calculator, which returns daily calories, protein, carbohydrates, and fat.
+`GET /targets` sums the calories burned in the requested period and scales that total to a week (a day is multiplied by 7, a month by 7/30). It compares the weekly total with `LIFESTYLE_ACTIVITY` in `models/const.py` and picks the highest lifestyle whose minimum the user has reached. That level is sent to the public macros calculator, which returns daily calories, protein, carbohydrates, and fat.
 
 | Lifestyle in this app | Value sent to the calculator |
 |---|---|
@@ -300,3 +308,11 @@ The end-to-end test calls every endpoint, including invalid input, calorie windo
 source .venv/bin/activate
 python -m unittest test_e2e.py -v
 ```
+
+## Class 3 design-pattern responsibilities
+
+Handlers own HTTP concerns: reading query parameters or JSON bodies, validating values, selecting the relevant records, and choosing which factory or builder step to call. They do not construct dataclass products by filling their fields directly. `factories/records.py` creates complete request, response, and persisted-record objects; `asdict` is used at the JSON and HTTP boundaries.
+
+`CaloriesResponseBuilder` stores the response window, aggregate totals/count, and the already-selected calorie log entries. It does not decide which logs belong inside the requested period. The `/calories` handler remains the director: it validates the period, selects matching logs, calculates totals, supplies those parts to a fresh builder, and serializes the finished response. A new builder is created for every request so unfinished state cannot leak between responses.
+
+The `GET /targets` route continues to use `create_targets_response`; it does not use the calories builder. The Class 2 `request_log` decorator and `Requests` singleton remain in the project.
