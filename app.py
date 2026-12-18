@@ -1,4 +1,5 @@
 from decorators.request_log import request_log
+from singleton.requests import Requests
 import json
 import urllib.parse
 import urllib.request
@@ -7,7 +8,6 @@ from flask import Flask, jsonify, request
 app = Flask(__name__)
 LIFESTYLE_ACTIVITY = {'not active': {'male': {'min_calories_per_week': 13461, 'max_calories_per_week': 18151}, 'female': {'min_calories_per_week': 10955, 'max_calories_per_week': 14105}}, 'little activity': {'male': {'min_calories_per_week': 14791, 'max_calories_per_week': 19572}, 'female': {'min_calories_per_week': 12019, 'max_calories_per_week': 15218}}, 'moderate': {'male': {'min_calories_per_week': 15400, 'max_calories_per_week': 19600}, 'female': {'min_calories_per_week': 12600, 'max_calories_per_week': 15400}}, 'active': {'male': {'min_calories_per_week': 16079, 'max_calories_per_week': 20804}, 'female': {'min_calories_per_week': 12978, 'max_calories_per_week': 16170}}, 'very active': {'male': {'min_calories_per_week': 17745, 'max_calories_per_week': 22883}, 'female': {'min_calories_per_week': 14455, 'max_calories_per_week': 17752}}}
 ACTIVITY_FOR_API = {'not active': 'sedentary', 'little activity': 'lightly_active', 'moderate': 'moderately_active', 'active': 'very_active', 'very active': 'extra_active'}
-REQUESTS = {'count': 0, 'last_path': None, 'last_seconds': None}
 
 @app.route('/log', methods=['POST'])
 @request_log
@@ -125,7 +125,8 @@ def list_notices():
 @request_log
 def stats():
     print('got a stats request')
-    return jsonify({'count': REQUESTS['count'], 'last_path': REQUESTS['last_path'], 'last_seconds': REQUESTS['last_seconds']})
+    request_stats = Requests.get_instance()
+    return jsonify({'count': request_stats.count, 'last_path': request_stats.last_path, 'last_seconds': request_stats.last_seconds})
 
 @app.route('/activities', methods=['GET'])
 @request_log

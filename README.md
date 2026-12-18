@@ -18,53 +18,24 @@ Together, this is a small activity log that connects what you did with what you 
 
 ## Current architecture
 
-This is the as-is picture. Update it when a refactor moves a responsibility out of `app.py`.
+Request timing and statistics are handled centrally. Every Flask route is wrapped by the `request_log` decorator. The decorator obtains the same `Requests` Singleton instance and updates its count, last path, and last duration. The `GET /stats` route reads that same instance.
 
 ```mermaid
 graph TB
     client[HTTP client]
+    client --> routes[Flask route handlers]
+    routes --> decorator[request_log decorator]
+    decorator --> singleton[Requests Singleton]
+    stats[GET /stats] -->|reads shared state| singleton
 
-    subgraph Handlers
-        getAct[GET activities]
-        postAct[POST activities]
-        postLog[POST log]
-        undo[POST undo]
-        getNotes[GET notices]
-        getCal[GET calories]
-        postUser[POST user]
-        stats[GET stats]
-        targets[GET targets]
-    end
-
-    client --> Handlers
-    getAct ~~~ postAct
-    postAct ~~~ postLog
-    postLog ~~~ undo
-    undo ~~~ getNotes
-    getNotes ~~~ getCal
-    getCal ~~~ postUser
-    postUser ~~~ stats
-    stats ~~~ targets
-
-    getAct -->|reads| a1[activities.json]
-    postAct -->|writes| a2[activities.json]
-    postLog -->|reads| a3[activities.json]
-    postLog -->|writes| logs1[logs.json]
-    postLog -->|writes| notes1[notices.json]
-    undo -->|writes| logs2[logs.json]
-    getNotes -->|reads| notes2[notices.json]
-    getCal -->|reads| logs3[logs.json]
-    getCal -->|reads| a4[activities.json]
-    postUser -->|writes| user1[user.json]
-    stats -->|reads| requests[REQUESTS]
-    targets -->|reads| user2[user.json]
-    targets -->|reads| logs4[logs.json]
-    targets -->|reads| a5[activities.json]
-    targets --> bands[LIFESTYLE_ACTIVITY]
-    bands --> names[ACTIVITY_FOR_API]
-    names -->|calls| macros[Macros API]
-    Handlers -->|each call updates| requests
+    routes --> business[Route-specific business logic]
+    business --> files[JSON data files]
+    business --> macros[Macros API when targets are requested]
 ```
+
+- **Decorator:** `decorators/request_log.py` measures each request without duplicating timing logic in route handlers.
+- **Singleton:** `singleton/requests.py` exposes one shared `Requests` instance through `Requests.get_instance()`.
+- **Statistics:** the Singleton stores `count`, `last_path`, and `last_seconds`.
 
 ## What it does
 
