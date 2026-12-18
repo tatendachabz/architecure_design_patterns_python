@@ -73,9 +73,9 @@ graph TB
     getCal -->|reads| logs3[logs.json]
     getCal -->|reads| a4[activities.json]
     postUser -->|writes| user1[user.json]
-    targets -->|reads| user2[user.json]
-    targets -->|reads| logs4[logs.json]
-    targets -->|reads| a5[activities.json]
+    facade -->|reads| user2[user.json]
+    facade -->|reads| logs4[logs.json]
+    facade -->|reads| a5[activities.json]
     Handlers -->|request statistics| singleton
 ```
 
