@@ -1,12 +1,13 @@
 """Application-independent business rules for calorie tracking."""
 
+from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
-from factories.records import burned_calories, create_calories_log
+from factories.records import (\n    burned_calories, create_activity_logged, create_calories_log,\n    create_weekly_goal_reached,\n)
 from models.const import CAL_PER_HOUR, LIFESTYLE_ACTIVITY, MIN_CAL_PER_WEEK
 from models.enums import ActivityLevel, Gender, Period
-from rules.strategies import (
+from rules.commands import LogSessionCommand, UndoLogCommand\nfrom rules.strategies import (
     DayPeriodStrategy,
     MonthPeriodStrategy,
     PeriodWindow,
@@ -72,6 +73,29 @@ class BusinessRulesService:
             if weekly_total >= minimum:
                 level = candidate
         return level
+
+    def build_notices(self, entry, calories: int, weekly_total: int):
+        notices = [
+            asdict(
+                create_activity_logged(
+                    entry.type, entry.minutes, calories, entry.logged_at
+                )
+            )
+        ]
+        if weekly_total >= 500:
+            notices.append(
+                asdict(create_weekly_goal_reached(weekly_total, entry.logged_at))
+            )
+            print("weekly goal reached", weekly_total)
+        return notices
+
+    def log_session(self, activities, logs, notices, activity_type, minutes):
+        command = LogSessionCommand(self, activity_type, minutes)
+        return command.execute(activities, logs, notices)
+
+    def undo_last(self, logs):
+        command = UndoLogCommand()
+        return command.execute(logs)
 
     def _per_hour(self, activity_type: str, activities):
         if isinstance(activities, dict):

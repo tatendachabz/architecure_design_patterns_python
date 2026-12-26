@@ -54,79 +54,21 @@ def _log_activity():
         minutes = int(minutes)
 
     incoming = create_log_request({"type": activity_type, "minutes": minutes})
-    activity_type, minutes = incoming.type, incoming.minutes
+    logged = business_rules.log_session(
+        calories_facade.get_activities(),
+        calories_facade.get_logs(),
+        calories_facade.get_notices(),
+        incoming.type,
+        incoming.minutes,
+    )
+    if logged is None:
+        return jsonify(asdict(create_error("unknown activity"))), 400
 
-    activities_file = open("data/activities.json", "r")
-    activities = records_to_dict(create_activity_records(json.loads(activities_file.read())))
-    activities_file.close()
-
-    found = None
-    for row in activities:
-        if row["name"] == activity_type:
-            found = row
-            break
-
-    if found is None:
-        return jsonify({"error": "unknown activity"}), 400
-
-    calories = burned_calories(found[CAL_PER_HOUR], minutes)
-
-    try:
-        logs_file = open("data/logs.json", "r")
-        logs = records_to_dict(create_log_records(json.loads(logs_file.read())))
-        logs_file.close()
-    except Exception as err:
-        print("could not read logs", err)
-        logs = []
-
-    entry_model = create_log_row(activity_type, minutes, datetime.now().strftime("%Y-%m-%dT%H:%M:%S"))
-    entry = asdict(entry_model)
-    logs.append(entry)
-
-    out = open("data/logs.json", "w")
-    out.write(json.dumps(logs, indent=2))
-    out.close()
-
-    print("saved", entry, "burned", calories)
-
-    week_start = datetime.now() - timedelta(days=7)
-    week_total = 0
-    for item in logs:
-        when = datetime.strptime(item["logged_at"], "%Y-%m-%dT%H:%M:%S")
-        if when < week_start or when > datetime.now():
-            continue
-        activities_file = open("data/activities.json", "r")
-        catalog = records_to_dict(create_activity_records(json.loads(activities_file.read())))
-        activities_file.close()
-        per_hour = None
-        for row in catalog:
-            if row["name"] == item["type"]:
-                per_hour = row["calories_per_60_min"]
-                break
-        if per_hour is None:
-            continue
-        week_total = week_total + burned_calories(per_hour, item["minutes"])
-
-    try:
-        notices_file = open("data/notices.json", "r")
-        notices = json.loads(notices_file.read())
-        notices_file.close()
-    except Exception as err:
-        print("could not read notices", err)
-        notices = []
-
-    notices.append(asdict(create_activity_logged(entry["type"], entry["minutes"], calories, entry["logged_at"])))
-    if week_total >= 500:
-        notices.append(asdict(create_weekly_goal_reached(week_total, entry["logged_at"])))
-        print("weekly goal reached", week_total)
-
-    notices_out = open("data/notices.json", "w")
-    notices_out.write(json.dumps(notices, indent=2))
-    notices_out.close()
-
-    response = create_log_response(entry_model, calories, week_total)
+    calories_facade.update_logs(logged.logs)
+    print("saved", asdict(logged.entry), "burned", logged.calories)
+    calories_facade.update_notices(logged.notices)
+    response = create_log_response(logged.entry, logged.calories, logged.weekly_total)
     return jsonify(asdict(response)), 201
-
 
 @app.route("/log/undo", methods=["POST"])
 def undo_log():
@@ -135,28 +77,16 @@ def undo_log():
     REQUESTS["last_path"] = request.path
     try:
         print("undo last log")
-        try:
-            logs_file = open("data/logs.json", "r")
-            logs = json.loads(logs_file.read())
-            logs_file.close()
-        except Exception as err:
-            print("could not read logs", err)
-            logs = []
-
-        if len(logs) == 0:
+        undone = business_rules.undo_last(calories_facade.get_logs())
+        if undone is None:
             return jsonify({"error": "nothing to undo"}), 400
 
-        removed = logs.pop()
-        removed_model = create_log_records([removed])[0]
-        out = open("data/logs.json", "w")
-        out.write(json.dumps(logs, indent=2))
-        out.close()
-        print("undid", removed)
-        return jsonify(asdict(removed_model)), 200
+        calories_facade.update_logs(undone.logs)
+        print("undid", asdict(undone.removed))
+        return jsonify(asdict(undone.removed)), 200
     finally:
         REQUESTS["last_seconds"] = (datetime.now() - started).total_seconds()
         print("request", REQUESTS["count"], request.path, REQUESTS["last_seconds"])
-
 
 @app.route("/notices", methods=["GET"])
 def list_notices():
