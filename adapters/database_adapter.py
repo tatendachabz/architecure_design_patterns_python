@@ -2,13 +2,13 @@
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 
 class DatabaseAdapter:
     """Hide JSON file access behind a small persistence interface."""
 
-    def __init__(self, data_dir: str | Path = "data") -> None:
+    def __init__(self, data_dir: Any = "data") -> None:
         self.data_dir = Path(data_dir)
 
     def read(self, name: str, default: Any) -> Any:
@@ -31,7 +31,7 @@ class DatabaseAdapter:
     def get_notices(self) -> list[dict[str, Any]]:
         return self.read("notices.json", [])
 
-    def get_user(self) -> dict[str, Any] | None:
+    def get_user(self) -> Optional[dict[str, Any]]:
         return self.read("user.json", None)
 
     def update_logs(self, logs: list[dict[str, Any]]) -> None:

@@ -151,10 +151,3 @@ class MacrosQuery:
     height_cm: float
     activity: str
     goal: str
-
-
-@dataclass
-class PeriodWindow:
-    period: Period
-    start: Any
-    end: Any

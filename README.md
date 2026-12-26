@@ -18,7 +18,7 @@ Together, this is a small activity log that connects what you did with what you 
 
 ## Current architecture
 
-The diagram shows the Factory Method products and creators, the calories-response Builder, the request-statistics Singleton and Decorator, and the Adapter and Facade used by GET /targets.
+The diagram shows the Factory Method products and creators, the calories-response Builder, the request-statistics Singleton and Decorator, the CaloriesAppFacade and its adapters, and the BusinessRulesService with its strategies and commands.
 
 ```mermaid
 graph TB
@@ -41,12 +41,16 @@ graph TB
     subgraph Construction
         factories[factories/records.py]
         builder[builders/calories_response.py]
-        facade[facades/targets_facade.py]
+        facade[facades/calories_app_facade.py]
+        database[adapters/database_adapter.py]
         adapter[adapters/macros_adapter.py]
+        rules[BusinessRulesService]
         macros[Macros API]
         models[models/data.py]
         enums[models/enums.py]
         constants[models/const.py]
+        strategies[rules/strategies.py]
+        commands[rules/commands.py]
     end
 
     client --> Handlers
@@ -58,24 +62,29 @@ graph TB
     models --> enums
     getCal --> builder
     builder --> models
+    postLog --> rules
+    undo --> rules
+    getCal --> rules
+    targets --> rules
+    postLog --> facade
+    undo --> facade
+    getCal --> facade
     targets --> facade
+    rules --> strategies
+    rules --> commands
+    rules --> constants
+    facade --> database
     facade --> adapter
     facade --> factories
-    facade --> constants
     adapter --> macros
     getAct -->|reads| a1[activities.json]
     postAct -->|writes| a2[activities.json]
-    postLog -->|reads| a3[activities.json]
-    postLog -->|writes| logs1[logs.json]
-    postLog -->|writes| notes1[notices.json]
-    undo -->|reads and writes| logs2[logs.json]
     getNotes -->|reads| notes2[notices.json]
-    getCal -->|reads| logs3[logs.json]
-    getCal -->|reads| a4[activities.json]
     postUser -->|writes| user1[user.json]
-    facade -->|reads| user2[user.json]
-    facade -->|reads| logs4[logs.json]
+    facade -->|reads and writes| user2[user.json]
+    facade -->|reads and writes| logs4[logs.json]
     facade -->|reads| a5[activities.json]
+    facade -->|reads and writes| notes1[notices.json]
     Handlers -->|request statistics| singleton
 ```
 
@@ -85,7 +94,7 @@ Ten activities in `data/activities.json` each have calories burned per 60 minute
 
 `data/user.json` holds one profile: age, gender, weight, height, and a goal of `lose`, `maintain`, or `gain`. Saving again replaces that profile.
 
-`GET /targets` is a thin route that delegates to `TargetsFacade`. The facade reads the profile and activity logs, calculates calories for the requested period, scales the total to a week (a day is multiplied by 7, a month by 7/30), selects the lifestyle using `LIFESTYLE_ACTIVITY`, and asks `MacrosAdapter` for daily targets. The adapter translates the app's lifestyle enum to the remote API activity name, builds the HTTP request with its required User-Agent, and translates remote failures into an application-level error.
+`GET /targets` validates the request and coordinates `BusinessRulesService` with `CaloriesAppFacade`. The service selects the period strategy, sums the supplied activity and log records, scales the total to a week, and selects the lifestyle using `LIFESTYLE_ACTIVITY`. `CaloriesAppFacade` obtains records through `DatabaseAdapter` and asks `MacrosAdapter` for daily targets. The database adapter hides JSON file access; the macros adapter translates the app's lifestyle enum to the remote API activity name, builds the HTTP request with its required User-Agent, and translates remote failures into an application-level error.
 
 | Lifestyle in this app | Value sent to the calculator |
 |---|---|
@@ -325,8 +334,19 @@ The `GET /targets` route continues to use `create_targets_response`; it does not
 
 ## Class 4 design-pattern responsibilities
 
-`TargetsFacade` coordinates the GET /targets use case: validating the period, reading the saved profile and workout data, calculating period and weekly calories, selecting the lifestyle, and assembling one response. The route no longer performs these steps itself.
+`CaloriesAppFacade` coordinates the GET /targets integrations. It obtains the saved profile and workout records through `DatabaseAdapter` and requests diet targets through `MacrosAdapter`. The period, calorie, weekly-scaling, and lifestyle rules now belong to `BusinessRulesService`, not the facade.
 
 `MacrosAdapter` is the boundary to the external macros API. It maps the app's `ActivityLevel` values through `ACTIVITY_FOR_API`, creates the remote query, supplies the User-Agent, calls the service, and validates the returned JSON. The facade and route do not know the remote URL or HTTP header.
 
 The adapter and facade have separate responsibilities: the adapter translates between interfaces; the facade coordinates the application's subsystem objects. Invalid periods or missing profiles return 400, while a macros-service failure returns 502.
+
+
+## Class 5 business-rules responsibilities
+
+`BusinessRulesService` owns period selection, calorie summing, weekly scaling, lifestyle selection, calorie calculation, and notice creation. It receives activity and log lists from the route; it does not open files, call the facade, or choose HTTP status codes.
+
+The period strategies each implement window(now) and weekly(total): day covers 24 hours and multiplies by seven, week covers seven days and leaves the total unchanged, and month covers 30 days and scales by 7/30. The route asks the service for a window rather than repeating period-specific branches.
+
+`LogSessionCommand` appends a log row, calculates the current weekly total, and adds the appropriate notices. `UndoLogCommand` removes the last log row. Both commands mutate only the lists passed to them; the route uses `CaloriesAppFacade` to save the returned lists.
+
+The 500 kcal rule is not the State pattern. It is a threshold checked during each log operation. No state object persists or changes behaviour across requests, and undo deliberately leaves notices unchanged.

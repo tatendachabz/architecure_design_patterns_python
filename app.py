@@ -16,7 +16,8 @@ from factories.records import (
     create_weekly_goal_reached, records_to_dict,
 )
 from models.const import CAL_PER_HOUR
-from facades.calories_app_facade import CaloriesAppFacade, MacrosApiError
+from facades.calories_app_facade import CaloriesAppFacade
+from adapters.macros_adapter import MacrosApiError
 from rules.business_rules import BusinessRulesService
 
 app = Flask(__name__)

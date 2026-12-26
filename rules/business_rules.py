@@ -2,12 +2,16 @@
 
 from dataclasses import asdict
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
-from factories.records import (\n    burned_calories, create_activity_logged, create_calories_log,\n    create_weekly_goal_reached,\n)
+from factories.records import (
+    burned_calories, create_activity_logged, create_calories_log,
+    create_weekly_goal_reached,
+)
 from models.const import CAL_PER_HOUR, LIFESTYLE_ACTIVITY, MIN_CAL_PER_WEEK
 from models.enums import ActivityLevel, Gender, Period
-from rules.commands import LogSessionCommand, UndoLogCommand\nfrom rules.strategies import (
+from rules.commands import LogSessionCommand, UndoLogCommand
+from rules.strategies import (
     DayPeriodStrategy,
     MonthPeriodStrategy,
     PeriodWindow,
@@ -25,7 +29,7 @@ class BusinessRulesService:
             Period.MONTH: MonthPeriodStrategy(),
         }
 
-    def resolve_period_window(self, period, now: datetime | None = None):
+    def resolve_period_window(self, period, now: Optional[datetime] = None):
         strategy = self._period_strategies.get(period)
         if strategy is None:
             return None

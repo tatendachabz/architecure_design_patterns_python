@@ -1,7 +1,7 @@
 """Facade for persistence and the external macros integration."""
 
 from dataclasses import asdict, is_dataclass
-from typing import Any
+from typing import Any, Optional
 
 from adapters.database_adapter import DatabaseAdapter
 from adapters.macros_adapter import MacrosAdapter
@@ -15,8 +15,8 @@ class CaloriesAppFacade:
 
     def __init__(
         self,
-        database: DatabaseAdapter | None = None,
-        macros_adapter: MacrosAdapter | None = None,
+        database: Optional[DatabaseAdapter] = None,
+        macros_adapter: Optional[MacrosAdapter] = None,
     ) -> None:
         self.database = database or DatabaseAdapter()
         self.macros_adapter = macros_adapter or MacrosAdapter()
@@ -30,7 +30,7 @@ class CaloriesAppFacade:
     def get_notices(self) -> list[dict[str, Any]]:
         return self.database.get_notices()
 
-    def get_user(self) -> UserRecord | None:
+    def get_user(self) -> Optional[UserRecord]:
         data = self.database.get_user()
         if not isinstance(data, dict):
             return None
