@@ -16,12 +16,15 @@ from factories.records import (
     create_weekly_goal_reached, records_to_dict,
 )
 from models.const import CAL_PER_HOUR
-from facades.targets_facade import TargetsFacade
+from facades.calories_app_facade import CaloriesAppFacade
+from adapters.macros_adapter import MacrosApiError
+from rules.business_rules import BusinessRulesService
 
 app = Flask(__name__)
 
 REQUESTS = Requests.get_instance()
-targets_facade = TargetsFacade()
+calories_facade = CaloriesAppFacade()
+business_rules = BusinessRulesService()
 
 
 @app.route("/log", methods=["POST"])
@@ -52,79 +55,21 @@ def _log_activity():
         minutes = int(minutes)
 
     incoming = create_log_request({"type": activity_type, "minutes": minutes})
-    activity_type, minutes = incoming.type, incoming.minutes
+    logged = business_rules.log_session(
+        calories_facade.get_activities(),
+        calories_facade.get_logs(),
+        calories_facade.get_notices(),
+        incoming.type,
+        incoming.minutes,
+    )
+    if logged is None:
+        return jsonify(asdict(create_error("unknown activity"))), 400
 
-    activities_file = open("data/activities.json", "r")
-    activities = records_to_dict(create_activity_records(json.loads(activities_file.read())))
-    activities_file.close()
-
-    found = None
-    for row in activities:
-        if row["name"] == activity_type:
-            found = row
-            break
-
-    if found is None:
-        return jsonify({"error": "unknown activity"}), 400
-
-    calories = burned_calories(found[CAL_PER_HOUR], minutes)
-
-    try:
-        logs_file = open("data/logs.json", "r")
-        logs = records_to_dict(create_log_records(json.loads(logs_file.read())))
-        logs_file.close()
-    except Exception as err:
-        print("could not read logs", err)
-        logs = []
-
-    entry_model = create_log_row(activity_type, minutes, datetime.now().strftime("%Y-%m-%dT%H:%M:%S"))
-    entry = asdict(entry_model)
-    logs.append(entry)
-
-    out = open("data/logs.json", "w")
-    out.write(json.dumps(logs, indent=2))
-    out.close()
-
-    print("saved", entry, "burned", calories)
-
-    week_start = datetime.now() - timedelta(days=7)
-    week_total = 0
-    for item in logs:
-        when = datetime.strptime(item["logged_at"], "%Y-%m-%dT%H:%M:%S")
-        if when < week_start or when > datetime.now():
-            continue
-        activities_file = open("data/activities.json", "r")
-        catalog = records_to_dict(create_activity_records(json.loads(activities_file.read())))
-        activities_file.close()
-        per_hour = None
-        for row in catalog:
-            if row["name"] == item["type"]:
-                per_hour = row["calories_per_60_min"]
-                break
-        if per_hour is None:
-            continue
-        week_total = week_total + burned_calories(per_hour, item["minutes"])
-
-    try:
-        notices_file = open("data/notices.json", "r")
-        notices = json.loads(notices_file.read())
-        notices_file.close()
-    except Exception as err:
-        print("could not read notices", err)
-        notices = []
-
-    notices.append(asdict(create_activity_logged(entry["type"], entry["minutes"], calories, entry["logged_at"])))
-    if week_total >= 500:
-        notices.append(asdict(create_weekly_goal_reached(week_total, entry["logged_at"])))
-        print("weekly goal reached", week_total)
-
-    notices_out = open("data/notices.json", "w")
-    notices_out.write(json.dumps(notices, indent=2))
-    notices_out.close()
-
-    response = create_log_response(entry_model, calories, week_total)
+    calories_facade.update_logs(logged.logs)
+    print("saved", asdict(logged.entry), "burned", logged.calories)
+    calories_facade.update_notices(logged.notices)
+    response = create_log_response(logged.entry, logged.calories, logged.weekly_total)
     return jsonify(asdict(response)), 201
-
 
 @app.route("/log/undo", methods=["POST"])
 def undo_log():
@@ -133,28 +78,16 @@ def undo_log():
     REQUESTS["last_path"] = request.path
     try:
         print("undo last log")
-        try:
-            logs_file = open("data/logs.json", "r")
-            logs = json.loads(logs_file.read())
-            logs_file.close()
-        except Exception as err:
-            print("could not read logs", err)
-            logs = []
-
-        if len(logs) == 0:
+        undone = business_rules.undo_last(calories_facade.get_logs())
+        if undone is None:
             return jsonify({"error": "nothing to undo"}), 400
 
-        removed = logs.pop()
-        removed_model = create_log_records([removed])[0]
-        out = open("data/logs.json", "w")
-        out.write(json.dumps(logs, indent=2))
-        out.close()
-        print("undid", removed)
-        return jsonify(asdict(removed_model)), 200
+        calories_facade.update_logs(undone.logs)
+        print("undid", asdict(undone.removed))
+        return jsonify(asdict(undone.removed)), 200
     finally:
         REQUESTS["last_seconds"] = (datetime.now() - started).total_seconds()
         print("request", REQUESTS["count"], request.path, REQUESTS["last_seconds"])
-
 
 @app.route("/notices", methods=["GET"])
 def list_notices():
@@ -282,59 +215,27 @@ def calories():
 
 def _calories():
     print("got a calories request", request.args)
-    period_value = request.args.get("period")
     try:
-        incoming = create_period_request(period_value)
+        incoming = create_period_request(request.args.get("period"))
     except (ValueError, TypeError):
         return jsonify(asdict(create_error("period must be day, week or month"))), 400
-    period = incoming.period.value
-    now = datetime.now()
 
-    if period == "day":
-        start = now - timedelta(days=1)
-    elif period == "week":
-        start = now - timedelta(days=7)
-    elif period == "month":
-        start = now - timedelta(days=30)
-    try:
-        logs_file = open("data/logs.json", "r")
-        logs = create_log_records(json.loads(logs_file.read()))
-        logs_file.close()
-    except Exception as err:
-        print("could not read logs", err)
-        logs = []
+    window = business_rules.resolve_period_window(incoming.period)
+    if window is None:
+        return jsonify(asdict(create_error("period must be day, week or month"))), 400
 
-    total = 0
-    matched = []
-    for item in logs:
-        when = datetime.strptime(item.logged_at, "%Y-%m-%dT%H:%M:%S")
-        if when < start or when > now:
-            continue
-
-        activities_file = open("data/activities.json", "r")
-        activities = records_to_dict(create_activity_records(json.loads(activities_file.read())))
-        activities_file.close()
-
-        per_hour = None
-        for row in activities:
-            if row["name"] == item.type:
-                per_hour = row["calories_per_60_min"]
-                break
-
-        if per_hour is None:
-            print("skipping unknown activity", item.type)
-            continue
-
-        burned = burned_calories(per_hour, item.minutes)
-        total = total + burned
-        matched.append(create_calories_log(item, burned))
-
+    total, matched = business_rules.sum_burned_calories(
+        calories_facade.get_activities(),
+        calories_facade.get_logs(),
+        window.start,
+        window.end,
+        announce_unknown=True,
+    )
     builder = CaloriesResponseBuilder()
-    builder.set_window(incoming.period, start, now)
+    builder.set_window(window.period, window.start, window.end)
     builder.add_totals(total, len(matched))
     builder.add_logs(matched)
     return jsonify(builder.get_result().to_dict())
-
 
 @app.route("/user", methods=["POST"])
 def save_user():
@@ -421,8 +322,47 @@ def daily_targets():
 
 
 def _daily_targets():
-    payload, status = targets_facade.get_targets(request.args.get("period"))
-    return jsonify(payload), status
+    try:
+        incoming = create_period_request(request.args.get("period"))
+    except (ValueError, TypeError):
+        return jsonify(asdict(create_error("period must be day, week or month"))), 400
+
+    user = calories_facade.get_user()
+    if user is None:
+        return jsonify(asdict(create_error("user is not saved"))), 400
+    if user.gender not in ("male", "female"):
+        return jsonify(asdict(create_error("saved user gender is not supported"))), 400
+
+    window = business_rules.resolve_period_window(incoming.period)
+    if window is None:
+        return jsonify(asdict(create_error("period must be day, week or month"))), 400
+
+    total, _ = business_rules.sum_burned_calories(
+        calories_facade.get_activities(),
+        calories_facade.get_logs(),
+        window.start,
+        window.end,
+        announce_unknown=True,
+    )
+    weekly = business_rules.scale_weekly_calories(window.period, total)
+    lifestyle = business_rules.choose_lifestyle(weekly, user.gender)
+    try:
+        macros = calories_facade.get_targets(user, lifestyle)
+    except MacrosApiError:
+        macros = None
+    if not macros:
+        return jsonify(asdict(create_error("could not load daily targets"))), 502
+
+    return jsonify({
+        "period": window.period.value,
+        "calories_burned": total,
+        "weekly_calories": weekly,
+        "activity_level": lifestyle.value,
+        "activity": calories_facade.activity_name(lifestyle),
+        "daily_targets": macros.get("daily_targets"),
+        "bmr": macros.get("bmr"),
+        "tdee": macros.get("tdee"),
+    }), 200
 
 
 if __name__ == "__main__":
